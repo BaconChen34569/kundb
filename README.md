@@ -44,7 +44,7 @@ Java 17 实现内核，Qt 6 / C++ 实现桌面客户端；SQL 解析、执行、
 kundb-common/       公共模型与协议结构
 kundb-server/       SQL 解析 / 执行 / 优化 / 事务 / 存储 / 网络服务端
 kundb-qt/           Qt 6 桌面客户端（src/ + CMakeLists.txt）
-sql/                验收与演示用 SQL 脚本
+sql/                答辩演示脚本与开发期验收用例
 docs/               架构、线协议、详细设计等自撰技术文档
 releases/notes/     各发布线的 Release 说明草稿
 test_client.py      Python 协议自测客户端
@@ -77,7 +77,7 @@ python test_client.py
 # 4. 构建 GUI 客户端
 cmake -S kundb-qt -B kundb-qt/build && cmake --build kundb-qt/build
 
-# 说明：仓库暂未收录 JUnit 用例，功能验收请用 sql/ 下的脚本
+# 说明：仓库暂未收录 JUnit 用例，答辩演示与功能自检请用 sql/demo_defense.sql
 ```
 
 服务端启动后可用 Qt 客户端、命令行客户端，或 DataGrip / Navicat / MySQL Workbench / JDBC 连接
