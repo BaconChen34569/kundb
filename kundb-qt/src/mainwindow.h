@@ -11,7 +11,6 @@
 #include <QMap>
 #include "dbworker.h"
 #include "consoltab.h"
-#include "updatecheckerdialog.h"
 class DataView;   // 仅前向声明；完整定义在使用处 (.cpp) 引入，避免 QHash<QPointer> 类型信息问题
 
 class ConnectionDialog;
@@ -60,10 +59,6 @@ private slots:
     void onModifyTable(const QString& db, const QString& tbl);   // 可视化修改表（ALTER TABLE）
     void tryOpenModifyTable(const QString& db, const QString& tbl, const QList<ColumnInfo>& cols);
 
-    // ---- 自动更新（KUN-DB 自更新）----
-    void onCheckUpdate();
-    void onUpdateStatusReady(const SqlResult& res);
-    void onUpdateApply(bool custom);   // custom=true 走完整安装向导，false 走 /passive 半静默
 
 private:
     ConsoleTab* newConsole(const QString& title);
@@ -126,11 +121,6 @@ private:
     ConnectionDialog* connDialog_ = nullptr;      // 连接对话框（连接成功后自动 accept）
     QStringList completionWords_;                 // 补全词表（库/表/视图/列名，随对象树增长）
 
-    UpdateCheckerDialog* updateDlg_ = nullptr;    // 更新检查对话框（懒创建）
-    bool updateSilent_ = false;                  // true=连接时静默检查（仅发现新版本才弹窗）
-    static constexpr qint64 kTokUpdateCheck = -1001;   // 更新专用 token（负值避免与普通查询冲突）
-    static constexpr qint64 kTokUpdateStatus = -1002;
-    static constexpr qint64 kTokUpdateApply = -1003;
     QHash<qint64, DataView*> dataReqs_;           // 数据视图发起的执行请求（token -> 视图，视图销毁时自动清除）
 
     QDockWidget* treeDock_ = nullptr;             // 左侧「数据库对象」可关闭停靠窗

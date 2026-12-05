@@ -983,12 +983,6 @@ private static void trace(String tag, String sql, int cols, int rows) {
 
     private QueryResult routeShow(String sql) throws EngineException {
         String lower = sql.toLowerCase();
-        // ===== KUN-DB 自更新命令 =====
-        // 自更新功能已于 1.1.0 移除（改由官网下载新安装包升级）。这里保留一个静态结果，
-        // 让已连接的 Qt 客户端「检查更新」菜单能正常收到一行状态而不是语法错误。
-        if (lower.matches("show\\s+kundb\\s+update\\b.*")) {
-            return updateRemovedStub();
-        }
         // 并发观测命令交给执行引擎（SHOW PROCESSLIST / SHOW ENGINE INNODB STATUS），
         // 必须在此放行，否则会落到下面的通用兜底返回 0 行。
         if (Pattern.compile("^show\\s+(processlist|engine)\\b",
@@ -2131,39 +2125,7 @@ private static void trace(String tag, String sql, int cols, int rows) {
                 cm("Expression", ColumnType.VARCHAR));
     }
 
-    /**
-     * 自更新已移除后的静态状态行（列名与旧 UpdateManager.statusResult 保持一致，
-     * Qt 客户端按列名取值，不依赖列顺序）。
-     */
-    private static QueryResult updateRemovedStub() {
-        List<ColumnMeta> cols = List.of(
-                cm("current_version", ColumnType.VARCHAR), cm("latest_version", ColumnType.VARCHAR),
-                cm("update_available", ColumnType.VARCHAR), cm("status", ColumnType.VARCHAR),
-                cm("downloaded", ColumnType.VARCHAR), cm("download_url", ColumnType.VARCHAR),
-                cm("sha256", ColumnType.VARCHAR), cm("changelog", ColumnType.TEXT),
-                cm("size_bytes", ColumnType.VARCHAR), cm("error", ColumnType.VARCHAR));
-        List<Object> row = List.of(currentVersion(), "", "false", "REMOVED", "false", "", "",
-                "自动更新功能已移除，请到官网下载新版本安装包覆盖升级。", "0", "");
-        return QueryResult.ofResultSet(cols, List.of(row));
-    }
 
-    /** 读取构建期注入的版本号（Maven 资源过滤写入 kundb-version.properties）；缺失时返回 "unknown"。 */
-    private static String currentVersion() {
-        try (java.io.InputStream in = MysqlServerHandler.class.getClassLoader()
-                .getResourceAsStream("kundb-version.properties")) {
-            if (in != null) {
-                java.util.Properties p = new java.util.Properties();
-                p.load(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
-                String v = p.getProperty("kundb.version");
-                if (v != null && !v.isBlank() && !v.startsWith("${")) {
-                    return v.trim();
-                }
-            }
-        } catch (Exception ignore) {
-            // 版本号读不到不影响服务
-        }
-        return "unknown";
-    }
 
     private static String readNulString(ByteBuf p) {
         int start = p.readerIndex();

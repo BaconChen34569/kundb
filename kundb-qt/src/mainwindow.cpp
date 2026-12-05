@@ -176,10 +176,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     aMsg->setCheckable(true); aMsg->setChecked(true);
     addDockToggle(aMsg, msgDock_, Qt::BottomDockWidgetArea);
 
-    // ---- 帮助菜单：自更新入口 ----
-    auto* helpMenu = menuBar()->addMenu("帮助(&H)");
-    auto* aCheckUpdate = helpMenu->addAction("检查更新...");
-    connect(aCheckUpdate, &QAction::triggered, this, &MainWindow::onCheckUpdate);
 
     // ---- 状态栏 ----
     statusConn_ = new QLabel("未连接", this);
@@ -256,9 +252,6 @@ void MainWindow::onConnected(bool ok, const QString& err, const QString& sv) {
     restoreDock(msgDock_, Qt::RightDockWidgetArea);      // 消息留在右列（restoreDock 内跳过 addDockWidget）
     updateCurrentDb(db_);   // 连接时选了默认库（或为空），同步到所有控制台右上角
     refreshTree();
-    // 连接成功后静默查询一次更新状态（仅当发现新版本时自动弹窗，由 onUpdateStatusReady 处理）
-    updateSilent_ = true;
-    emit sigExecute("SHOW KUNDB UPDATE STATUS", kTokUpdateStatus);
     ConsoleTab* c = activeConsole();
     if (c) c->appendMessage(QString("已连接到 %1:%2，服务器版本 %3").arg(host_).arg(port_).arg(sv));
 }
@@ -286,93 +279,6 @@ void MainWindow::onPingResult(bool ok) {
     statusConn_->setText("未连接");
 }
 
-// ---- 自动更新（KUN-DB 自更新）----
-
-void MainWindow::onCheckUpdate() {
-    if (!connected_) {
-        QMessageBox::information(this, "检查更新", "请先连接到 KUN-DB 服务器后再检查更新。");
-        return;
-    }
-    if (!updateDlg_) {
-        updateDlg_ = new UpdateCheckerDialog(this);
-        connect(updateDlg_, &UpdateCheckerDialog::updateRequested, this, [this] { onUpdateApply(false); });
-        connect(updateDlg_, &UpdateCheckerDialog::customRequested, this, [this] { onUpdateApply(true); });
-    }
-    updateSilent_ = false;   // 手动检查：始终弹窗展示结果
-    updateDlg_->setChecking();
-    updateDlg_->show();
-    updateDlg_->raise();
-    updateDlg_->activateWindow();
-    // 查询当前更新状态（服务端会在后台返回最新版本信息）
-    emit sigExecute("SHOW KUNDB UPDATE STATUS", kTokUpdateStatus);
-}
-
-void MainWindow::onUpdateStatusReady(const SqlResult& res) {
-    if (res.rows.isEmpty() || res.columns.isEmpty()) {
-        // 无数据：仅手动检查场景回填提示，静默（连接自动检查）场景不打扰用户
-        if (!updateSilent_ && updateDlg_) {
-            updateDlg_->setStatus("—", "—", "无更新信息（服务端尚未完成检查）", false, false, "");
-        }
-        return;
-    }
-    // 按需懒创建对话框并连接信号（静默检查发现更新时也会走到这里）
-    if (!updateDlg_) {
-        updateDlg_ = new UpdateCheckerDialog(this);
-        connect(updateDlg_, &UpdateCheckerDialog::updateRequested, this, [this] { onUpdateApply(false); });
-        connect(updateDlg_, &UpdateCheckerDialog::customRequested, this, [this] { onUpdateApply(true); });
-    }
-    // 按列名取索引，避免顺序依赖（columns 为 QList<ColumnInfo>，按 name 比较）
-    auto idxOf = [&](const QString& name) -> int {
-        for (int i = 0; i < res.columns.size(); ++i) {
-            if (res.columns.at(i).name.compare(name, Qt::CaseInsensitive) == 0) {
-                return i;
-            }
-        }
-        return -1;
-    };
-    const QStringList& row = res.rows.first();
-    auto cell = [&](const QString& name) -> QString {
-        int i = idxOf(name);
-        return i >= 0 && i < row.size() ? row.at(i) : QString();
-    };
-    QString current = cell("current_version");
-    QString latest = cell("latest_version");
-    QString status = cell("status");
-    bool available = cell("update_available").compare("true", Qt::CaseInsensitive) == 0;
-    bool downloaded = cell("downloaded").compare("true", Qt::CaseInsensitive) == 0;
-    QString changelog = cell("changelog");
-    if (changelog.isEmpty()) {
-        changelog = available ? ("新版本 " + latest + " 已发布。") : "当前已是最新版本。";
-    }
-
-    QString statusText;
-    if (available) {
-        statusText = downloaded ? "已下载，可立即安装" : "发现新版本，可下载并更新";
-    } else if (status.compare("ERROR", Qt::CaseInsensitive) == 0) {
-        statusText = "检查失败：" + cell("error");
-    } else {
-        statusText = "已是最新版本";
-    }
-    updateDlg_->setStatus(current, latest, statusText, available, downloaded, changelog);
-
-    // 弹窗策略：手动检查始终展示；静默（连接时）检查仅当确有新版本才弹窗
-    if (!updateSilent_ || available) {
-        updateDlg_->show();
-        updateDlg_->raise();
-        updateDlg_->activateWindow();
-    }
-}
-
-void MainWindow::onUpdateApply(bool custom) {
-    if (!connected_) {
-        QMessageBox::information(this, "更新", "请先连接到 KUN-DB 服务器。");
-        return;
-    }
-    if (updateDlg_) updateDlg_->showApplying();
-    // 触发服务端应用更新：服务端会停止自身并由 MSI 完成升级（进程随后退出）
-    QString sql = custom ? "SHOW KUNDB UPDATE APPLY FULL" : "SHOW KUNDB UPDATE APPLY";
-    emit sigExecute(sql, kTokUpdateApply);
-}
 
 // ===== 对象树 =====
 // ===== 对象树图标（程序化绘制，免外部资源） =====
@@ -871,12 +777,6 @@ void MainWindow::runStatements(const QStringList& sqls, ConsoleTab* tab) {
 }
 
 void MainWindow::onResultReady(const SqlResult& res, qint64 token) {
-    // 自更新命令的结果路由到专用处理函数
-    if (token == kTokUpdateStatus) { onUpdateStatusReady(res); return; }
-    if (token == kTokUpdateApply) {
-        appendGlobalMessage("已向服务器请求应用更新，KUN-DB 将重启以完成升级。", false);
-        return;
-    }
 
     // 数据视图（可视化编辑）发起的请求优先路由回去
     if (DataView* dv = dataReqs_.value(token)) {
